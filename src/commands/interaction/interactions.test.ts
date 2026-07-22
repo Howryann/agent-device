@@ -19,3 +19,14 @@ test('swipe writes only typed daemon input', () => {
     pattern: 'ping-pong',
   });
 });
+
+test('fill projects recordAs through the typed daemon flags', () => {
+  const request = interactionDaemonWriters.fill({
+    selector: 'id="password"',
+    text: 'live-secret',
+    recordAs: 'PASSWORD',
+  });
+
+  expect(request.positionals).toEqual(['id="password"', 'live-secret']);
+  expect(request.options.recordAs).toBe('PASSWORD');
+});
