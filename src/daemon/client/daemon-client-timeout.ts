@@ -59,11 +59,11 @@ function resolveFlagBudgetTimeoutMs(
   flags: RequestFlags,
 ): number | undefined {
   if (policy.budget.source !== 'flag') return undefined;
-  // 'widen' budgets (interaction --settle, #1101) bound an internal wait the
-  // request must outlive after selector resolution/action overhead. They are
-  // settle-gated for touch-command back-compat: a bare timeoutMs without
-  // --settle was historically ignored. Plain 'bound' budgets (replay,
-  // prepare, snapshot) replace the envelope verbatim.
+  // 'widen' budgets bound an internal wait the request must outlive after
+  // command overhead. Interaction budgets are settle-gated for back-compat:
+  // a bare timeoutMs without --settle was historically ignored. Ungated
+  // component budgets (for example Android observation) always widen. Plain
+  // 'bound' budgets (replay, prepare, snapshot) replace the envelope verbatim.
   if (policy.budget.envelope === 'widen') {
     return resolveWideningFlagBudget(policy, policy.budget, flags);
   }
@@ -75,8 +75,8 @@ function resolveWideningFlagBudget(
   budget: FlagTimeoutBudget,
   flags: RequestFlags,
 ): number {
-  if (flags?.settle !== true) return policy.envelopeMs;
-  const budgetMs = typeof flags.timeoutMs === 'number' ? flags.timeoutMs : budget.defaultBudgetMs;
+  if (budget.gate === 'settle' && flags?.settle !== true) return policy.envelopeMs;
+  const budgetMs = typeof flags?.timeoutMs === 'number' ? flags.timeoutMs : budget.defaultBudgetMs;
   return typeof budgetMs === 'number' ? widenPastBaseEnvelope(policy, budgetMs) : policy.envelopeMs;
 }
 

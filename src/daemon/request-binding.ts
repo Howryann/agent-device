@@ -1,6 +1,7 @@
 import { resolveTargetDevice } from '../core/dispatch-resolve.ts';
 import { hasExplicitDeviceSelector } from './device-selector-intent.ts';
 import { applyRequestLockPolicy } from './request-lock-policy.ts';
+import { shouldLockSessionlessDefaultDevice } from './daemon-command-registry.ts';
 import type { SessionStore } from './session-store.ts';
 import type { DaemonRequest, SessionState } from './types.ts';
 
@@ -61,7 +62,11 @@ function resolveFreshSessionBindingRequest(req: DaemonRequest): DaemonRequest {
 }
 
 function shouldResolveFreshSessionDeviceLock(req: DaemonRequest): boolean {
-  return req.command === 'open' || hasExplicitDeviceSelector(req.flags);
+  return (
+    req.command === 'open' ||
+    hasExplicitDeviceSelector(req.flags) ||
+    shouldLockSessionlessDefaultDevice(req.command)
+  );
 }
 
 function sessionExecutionLockKey(sessionName: string): RequestExecutionLockKey {

@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { PUBLIC_COMMANDS } from '../../../command-catalog.ts';
+import { INTERNAL_COMMANDS, PUBLIC_COMMANDS } from '../../../command-catalog.ts';
 import {
   commandDescriptors,
   resolveCommandPostActionObservationSupport,
@@ -72,6 +72,7 @@ test('daemon-preserving timeout commands are a bounded, reviewed set', () => {
     .filter((descriptor) => descriptor.timeoutPolicy.onTimeout === 'preserve-daemon')
     .map((descriptor) => descriptor.name);
   assert.deepEqual(preserving.sort(), [
+    'capture_observation',
     'click',
     'fill',
     'find',
@@ -103,7 +104,10 @@ test('budget sources deviating from the default are bounded, reviewed sets', () 
   assert.deepEqual(flagBoundBudget.sort(), ['prepare', 'replay', 'snapshot']);
   // --timeout bounds the --settle wait on these commands (#1101); like wait's
   // positional budget it only ever widens the envelope, never shrinks it.
-  assert.deepEqual(flagWidenBudget.sort(), settleObservationCommandNames());
+  assert.deepEqual(
+    flagWidenBudget.sort(),
+    [INTERNAL_COMMANDS.captureObservation, ...settleObservationCommandNames()].sort(),
+  );
   // wait's budget travels as a positional and must widen the envelope.
   assert.deepEqual(positionalBudget, ['wait']);
 });

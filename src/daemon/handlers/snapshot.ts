@@ -1,3 +1,5 @@
+import { INTERNAL_COMMANDS } from '../../command-catalog.ts';
+import type { AndroidAdbExecutor } from '../../platforms/android/adb-executor.ts';
 import type { DaemonRequest, DaemonResponse } from '../types.ts';
 import { SessionStore } from '../session-store.ts';
 import { errorResponse } from './response.ts';
@@ -5,6 +7,7 @@ import { handleAlertCommand } from './snapshot-alert.ts';
 import { handleSettingsCommand, parseSettingsArgs } from './snapshot-settings.ts';
 import { dispatchSnapshotDiffViaRuntime, dispatchSnapshotViaRuntime } from '../snapshot-runtime.ts';
 import { dispatchWaitViaRuntime } from '../selector-runtime.ts';
+import { handleAndroidObservationCommand } from './snapshot-observation.ts';
 import { resolveSessionDevice, withSessionlessRunnerCleanup } from './snapshot-session.ts';
 
 type SnapshotCommandParams = {
@@ -12,11 +15,24 @@ type SnapshotCommandParams = {
   sessionName: string;
   logPath: string;
   sessionStore: SessionStore;
+  androidAdbExecutor?: AndroidAdbExecutor;
 };
 
 type SnapshotCommandHandler = (params: SnapshotCommandParams) => Promise<DaemonResponse>;
 
 const SNAPSHOT_COMMAND_HANDLER_IMPLS = {
+  [INTERNAL_COMMANDS.captureObservation]: async ({
+    req,
+    sessionName,
+    sessionStore,
+    androidAdbExecutor,
+  }) =>
+    await handleAndroidObservationCommand({
+      req,
+      sessionName,
+      sessionStore,
+      androidAdbExecutor,
+    }),
   snapshot: async ({ req, sessionName, logPath, sessionStore }) =>
     await dispatchSnapshotViaRuntime({
       req,

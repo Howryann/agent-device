@@ -46,6 +46,7 @@ import type {
   AppOpenOptions,
   CaptureScreenshotOptions,
   CaptureScreenshotResult,
+  CaptureObservationOptions,
   CaptureSnapshotOptions,
   CaptureSnapshotResult,
   InternalRequestOptions,
@@ -64,6 +65,7 @@ import type {
   SessionSaveScriptResult,
   TransformGestureOptions,
 } from './client/client-types.ts';
+import type { AndroidObservationBundle } from './contracts/android-observation.ts';
 import type { CommandResult } from './core/command-descriptor/command-result.ts';
 import {
   isNonDefaultResponseLevel,
@@ -357,6 +359,12 @@ export function createAgentDeviceClient(
         }),
     },
     capture: {
+      observation: async (options: CaptureObservationOptions = {}) =>
+        (await execute(
+          INTERNAL_COMMANDS.captureObservation,
+          [],
+          options,
+        )) as unknown as AndroidObservationBundle,
       snapshot: async (options: CaptureSnapshotOptions = {}) => {
         const session = resolveRequestSession(options);
         const data = await executeCommand<Record<string, unknown>>('snapshot', options);

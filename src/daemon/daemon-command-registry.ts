@@ -48,6 +48,7 @@ export type DaemonCommandDescriptor = {
   androidBlockingDialogGuard?: boolean;
   preferExplicitDeviceOverExistingSession?: boolean;
   allowSessionlessDefaultDevice?: (req: DaemonRequest) => boolean;
+  lockSessionlessDefaultDevice?: boolean;
   skipSessionlessProviderDevice?: (req: DaemonRequest) => boolean;
 };
 
@@ -112,6 +113,10 @@ export function shouldPreferExplicitDeviceOverExistingSession(req: DaemonRequest
 export function usesSessionlessDefaultProviderDevice(req: DaemonRequest): boolean {
   const allow = getDaemonCommandDescriptor(req.command)?.allowSessionlessDefaultDevice;
   return typeof allow === 'function' ? allow(req) : false;
+}
+
+export function shouldLockSessionlessDefaultDevice(command: string): boolean {
+  return getDaemonCommandDescriptor(command)?.lockSessionlessDefaultDevice === true;
 }
 
 /**

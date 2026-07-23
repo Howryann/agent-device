@@ -63,6 +63,7 @@ import type {
 } from '../remote/remote-config-schema.ts';
 import type { CommandResult } from '../core/command-descriptor/command-result.ts';
 import type { AgentArtifactsResult, CloudProviderSessionResult } from '../cloud-artifacts.ts';
+import type { AndroidObservationBundle } from '../contracts/android-observation.ts';
 
 export type { MetroBridgeScope } from './client-companion-tunnel-contract.ts';
 export type { AppsFilter } from '../contracts/app-inventory.ts';
@@ -86,6 +87,7 @@ export type { DiffSnapshotCommandResult } from '../contracts/diff.ts';
 export type { RecordingCommandResult, TraceCommandResult } from '../contracts/recording.ts';
 export type { ReplayCommandResult, ReplaySuiteResult } from '../contracts/replay.ts';
 export type { JsonObject } from '../contracts/json.ts';
+export type { AndroidObservationBundle } from '../contracts/android-observation.ts';
 
 export type AgentDeviceDaemonTransport = (
   req: Omit<DaemonRequest, 'token'>,
@@ -461,6 +463,11 @@ export type CaptureSnapshotOptions = AgentDeviceRequestOverrides &
      */
     noRecord?: boolean;
     record?: boolean;
+  };
+
+export type CaptureObservationOptions = AgentDeviceRequestOverrides &
+  AgentDeviceSelectionOptions & {
+    timeoutMs?: number;
   };
 
 export type CaptureSnapshotResult = {
@@ -1176,6 +1183,7 @@ export type AgentDeviceClient = {
     reload: (options?: MetroReloadOptions) => Promise<MetroReloadResult>;
   };
   capture: {
+    observation: (options?: CaptureObservationOptions) => Promise<AndroidObservationBundle>;
     snapshot: (options?: CaptureSnapshotOptions) => Promise<CaptureSnapshotResult>;
     screenshot: (options?: CaptureScreenshotOptions) => Promise<CaptureScreenshotResult>;
     diff: (options: CaptureDiffOptions) => Promise<CommandResult<'diff'>>;

@@ -10,6 +10,7 @@ import {
   shouldBlockForInvalidRecording,
   shouldGuardAndroidBlockingDialog,
   shouldLockSessionExecution,
+  shouldLockSessionlessDefaultDevice,
   shouldPreferExplicitDeviceOverExistingSession,
   shouldValidateSessionSelector,
   resolveProviderDeviceResolutionIntent,
@@ -26,6 +27,7 @@ test('daemon command registry owns specialized handler routes', () => {
     assert.equal(getDaemonCommandRoute(command), 'lease', `${command} lease route`);
   }
   for (const command of [
+    INTERNAL_COMMANDS.captureObservation,
     PUBLIC_COMMANDS.alert,
     PUBLIC_COMMANDS.diff,
     PUBLIC_COMMANDS.settings,
@@ -80,6 +82,8 @@ test('daemon command registry preserves request admission traits', () => {
   assert.equal(shouldValidateSessionSelector(INTERNAL_COMMANDS.leaseAllocate), true);
   assert.equal(isLeaseAdmissionExempt(PUBLIC_COMMANDS.open), false);
   assert.equal(shouldLockSessionExecution(PUBLIC_COMMANDS.open), true);
+  assert.equal(shouldLockSessionExecution(INTERNAL_COMMANDS.captureObservation), true);
+  assert.equal(shouldLockSessionlessDefaultDevice(INTERNAL_COMMANDS.captureObservation), true);
 });
 
 test('daemon command registry preserves replay and recording traits', () => {

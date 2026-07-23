@@ -1232,6 +1232,7 @@ function createStubClient(params: {
         })),
     },
     capture: {
+      observation: unexpectedCommandCall,
       snapshot: async () => ({
         nodes: [],
         truncated: false,

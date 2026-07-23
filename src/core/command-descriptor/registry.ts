@@ -1,5 +1,6 @@
 import type { CommandCapability } from '../capabilities.ts';
 import type { DaemonRequest } from '../../daemon/types.ts';
+import { DEFAULT_ANDROID_OBSERVATION_TIMEOUT_MS } from '../../contracts/android-observation.ts';
 // Type-only back-edge, erased at runtime (same pattern as derive.ts importing
 // DaemonCommandDescriptor); no runtime import cycle.
 import type { RefFrameEffect } from '../../daemon/daemon-command-registry.ts';
@@ -246,8 +247,18 @@ const SETTLE_FLAG_PRESERVE_DAEMON_TIMEOUT_POLICY: CommandTimeoutPolicy = {
     source: 'flag',
     envelope: 'widen',
     defaultBudgetMs: DEFAULT_SETTLE_TIMEOUT_MS,
+    gate: 'settle',
   },
   onTimeout: 'preserve-daemon',
+};
+
+const OBSERVATION_TIMEOUT_POLICY: CommandTimeoutPolicy = {
+  ...PRESERVE_DAEMON_TIMEOUT_POLICY,
+  budget: {
+    source: 'flag',
+    envelope: 'widen',
+    defaultBudgetMs: DEFAULT_ANDROID_OBSERVATION_TIMEOUT_MS,
+  },
 };
 
 const TOUCH_INTERACTION_RESPONSE_DATA_TRANSFORM = {
@@ -726,6 +737,22 @@ export const RAW_COMMAND_DESCRIPTORS = [
   },
 
   // -- snapshot (route: snapshot) --
+  {
+    name: 'capture_observation',
+    ...(ownerFilesEnabled ? { ownerFiles: ['src/daemon/android-observation.ts'] as const } : {}),
+    catalog: { group: 'internal', key: 'captureObservation' },
+    recordsSessionAction: false,
+    daemon: {
+      route: 'snapshot',
+      refFrameEffect: 'preserve',
+      allowSessionlessDefaultDevice: allowAnyDeviceSessionless,
+      lockSessionlessDefaultDevice: true,
+    },
+    capability: { android: ANDROID_ALL },
+    timeoutPolicy: OBSERVATION_TIMEOUT_POLICY,
+    batchable: false,
+    mcpExposed: false,
+  },
   {
     name: 'snapshot',
     ...(ownerFilesEnabled ? { ownerFiles: ['src/commands/capture/snapshot.ts'] as const } : {}),

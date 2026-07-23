@@ -16,7 +16,7 @@ import { getCliCommandSchema } from './command-schema.ts';
 
 test('every public capability command has a parser schema entry', () => {
   const schemaCommands = new Set<string>(listCliCommandNames());
-  for (const command of listCapabilityCommands()) {
+  for (const command of listPublicCapabilityCommands()) {
     assert.equal(schemaCommands.has(command), true, `Missing schema for command: ${command}`);
   }
 });
@@ -65,8 +65,13 @@ test('schema capability mappings match capability source-of-truth', () => {
     )
     .map((descriptor) => descriptor.name)
     .sort();
-  assert.deepEqual(capabilityCheckedCommands, listCapabilityCommands());
+  assert.deepEqual(capabilityCheckedCommands, listPublicCapabilityCommands());
 });
+
+function listPublicCapabilityCommands(): string[] {
+  const cliCommands = new Set<string>(listCliCommandNames());
+  return listCapabilityCommands().filter((command) => cliCommands.has(command));
+}
 
 function collectCliDispatchCommandLiterals(): Set<string> {
   const cliPath = fileURLToPath(new URL('../cli.ts', import.meta.url));

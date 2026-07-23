@@ -133,6 +133,7 @@ async function runSnapshotHandler(
       sessionName: params.sessionName,
       logPath: params.logPath,
       sessionStore: params.sessionStore,
+      androidAdbExecutor: params.androidAdbExecutor,
     }),
   );
 }

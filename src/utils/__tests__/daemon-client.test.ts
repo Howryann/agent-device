@@ -12,6 +12,7 @@ import {
   supportsLoopbackBind,
 } from '../../__tests__/test-utils/index.ts';
 import { runCmdBackground } from '../exec.ts';
+import { INTERNAL_COMMANDS } from '../../command-catalog.ts';
 import { sendToDaemon } from '../../daemon/client/daemon-client.ts';
 import { computeDaemonCodeSignature } from '../../daemon/code-signature.ts';
 import { downloadRemoteArtifact } from '../../remote/daemon-artifacts.ts';
@@ -206,6 +207,7 @@ test('resolveDaemonStartupHint shell-quotes cleanup paths', () => {
 
 test('snapshot request timeout preserves daemon metadata for follow-up evidence commands', () => {
   assert.equal(shouldResetDaemonAfterRequestTimeout('snapshot'), false);
+  assert.equal(shouldResetDaemonAfterRequestTimeout(INTERNAL_COMMANDS.captureObservation), false);
   assert.equal(shouldResetDaemonAfterRequestTimeout('screenshot'), true);
   assert.equal(shouldResetDaemonAfterRequestTimeout(undefined), true);
 });
@@ -328,6 +330,31 @@ test('interaction --settle budgets add post-action settle time on top of the nor
     90_000,
   );
   assert.equal(resolveDaemonRequestTimeoutMs({ ...base, command: 'press', flags: {} }), 90_000);
+});
+
+test('observation widens the request envelope past its component deadline', () => {
+  const base = {
+    session: 'default',
+    positionals: [],
+    meta: {},
+  };
+
+  assert.equal(
+    resolveDaemonRequestTimeoutMs({
+      ...base,
+      command: INTERNAL_COMMANDS.captureObservation,
+      flags: {},
+    }),
+    130_000,
+  );
+  assert.equal(
+    resolveDaemonRequestTimeoutMs({
+      ...base,
+      command: INTERNAL_COMMANDS.captureObservation,
+      flags: { timeoutMs: 5_000 },
+    }),
+    125_000,
+  );
 });
 
 test('snapshot uses the standard daemon request timeout with an explicit override', () => {
