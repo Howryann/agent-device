@@ -73,6 +73,38 @@
 - Ref frame (ADR 0014): the session's single authorization namespace for mutation `@ref`s, kept separate from the latest operational observation (`session.snapshot`). It owns a frozen epoch (the `refsGeneration` the client received), an immutable source tree, a lifecycle state (`active`/`expired`), and an issuance scope (`all` for a complete snapshot, or the bounded set of ref bodies a partial publication emitted). Owned solely by `src/daemon/ref-frame.ts`. A complete snapshot activates an `all` frame; `find`/settled diff/replay divergence activate a bounded partial frame that supersedes the prior one; internal read captures never activate or reindex it.
 - Frame expiry seam (ADR 0014): every mutating leaf calls `expireRefFrame` synchronously, immediately before the device op that may change element identity (after all pre-action guards), so a post-dispatch failure still leaves the frame expired — there is no success-only rollback. Ref resolution binds `@eN` against the frame's source tree, so an Android freshness (or any read-only) capture cannot retarget an admitted ref by positional coincidence; a fresh capture's coordinates are adopted only when its node's local identity matches.
 - Mutation admission (ADR 0014): a ref mutation is admitted only against an active frame whose epoch and issuance scope authorize the ref (`admitRefMutation`, order-sensitive reasons `ref_frame_expired` → `ref_generation_mismatch` → `plain_ref_requires_complete_frame` → `ref_not_issued`). Rejections carry `details.reason` and name the lifetime failure. A ref-oriented sequence that performs several mutations must re-observe (snapshot), consume an honestly issued settled ref in pinned form, or use selectors. Read-only ref consumers stay fail-open with a staleness warning while the frame retains the ref's evidence.
+- Android observation bundle: one device-scoped result containing root/viewport facts, the
+  interactive element projection, system-alert facts, foreground app state, keyboard state, capture
+  metadata, and completeness from one observation request. Its accessibility, foreground-app, and
+  keyboard components each report `available`, `degraded`, or `unavailable` instead of substituting
+  empty or negative defaults for unknown facts. Completeness describes fact availability, not whether
+  a post-action UI reached a quiet state. Optional screenshot evidence remains a separate capture and
+  does not affect bundle completeness.
+- Authoritative Android observation capture: the single full accessibility capture from which an
+  Android observation bundle derives its root/viewport facts, interactive projection, and
+  system-alert facts. The full source tree stays internal; the public bundle exposes the derived
+  summary and interactive projection rather than a second full node tree.
+- Android observation interval: the bounded period inside one device-locked observation request in
+  which the authoritative accessibility capture, foreground app probe, and keyboard probe run. The
+  accessibility capture anchors the result; the interval is not an atomic cross-subsystem instant.
+- Partial observation bundle: an observation bundle that names one or more degraded, unavailable, or
+  truncated required components while preserving facts that were observed. Unknown components are
+  never represented as empty or negative facts.
+- Observation usability: the independent `actionable` or `diagnostic` classification of an Android
+  observation bundle. Only a complete bundle whose full interactive namespace was published is
+  actionable and carries mutation refs plus a ref generation. Diagnostic bundles carry neither, even
+  when their facts are complete but a terminal interaction did not settle. Usability describes what
+  that bundle issued; a diagnostic read does not revoke an unrelated ref frame already held by the
+  session.
+- Observed Android alert absence: an available `null` alert fact derived from a usable authoritative
+  Android observation capture in which no alert candidate was found. Empty or unusable captures make
+  the alert fact unavailable instead of claiming absence.
+- Terminal observation bundle: an explicitly requested Android observation bundle returned directly
+  by a settle-enabled `press`, `longpress`, or `fill` from its final accessibility capture. It uses
+  the same public bundle contract as `observe` and adds no observation handle or implicit follow-up
+  capture; the caller decides whether to observe again. When settling times out, the latest completed
+  observation remains diagnostic evidence. Only a complete, non-truncated bundle after the UI settles
+  issues a fresh ref generation; otherwise callers must observe again before another ref mutation.
 - Settled observation: opt-in (`--settle`) post-action payload on press/click/fill/longpress — the quiet-window stable loop re-captures until the UI settles, and the response carries the diff vs the pre-action tree (changed lines only, added lines with fresh refs, `refsGeneration` when the settled tree was stored). Best-effort: never fails the action; `settled: false` plus a hint on never-quiet content.
 - Snapshot capture plan: per-strategy ordered chain of iOS snapshot capture backends (recursive tree, query sweep, private AX) run by one plan runner under a shared wall-clock budget; recovery ordering is declared data, never a per-call-site branch.
 - Snapshot quality verdict: structured outcome (state, backend, reason code, effective depth, collapsed leaves) computed once by the plan runner and shipped with every planned snapshot payload; the daemon and CLI render it instead of re-deriving degradation from node shapes.
