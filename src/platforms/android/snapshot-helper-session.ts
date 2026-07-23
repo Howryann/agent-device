@@ -18,6 +18,10 @@ import {
   resolveAndroidSnapshotHelperCaptureOptions,
   type AndroidSnapshotHelperResolvedCaptureOptions,
 } from './snapshot-helper-capture.ts';
+import {
+  sendAndroidSnapshotHelperSessionCommand as sendSessionCommand,
+  type AndroidSnapshotHelperSessionCommandTransport,
+} from './snapshot-helper-session-command.ts';
 
 const SESSION_READY_TIMEOUT_MS = 10_000;
 const SESSION_STOP_TIMEOUT_MS = 1_000;
@@ -42,6 +46,7 @@ type AndroidSnapshotHelperSession = {
   process: AndroidAdbProcess;
   startedAtMs: number;
   capturedCount: number;
+  commandTransport: AndroidSnapshotHelperSessionCommandTransport;
 };
 
 const sessions = new Map<string, AndroidSnapshotHelperSession>();
@@ -315,6 +320,7 @@ async function startAndroidSnapshotHelperSession(params: {
     process,
     startedAtMs: Date.now(),
     capturedCount: 0,
+    commandTransport: 'forward-socket',
   };
   try {
     await waitForSessionReady(process, SESSION_READY_TIMEOUT_MS, params.options.signal);
@@ -423,62 +429,6 @@ async function requestSessionSnapshot(
   const timeoutMs = resolveAndroidSnapshotHelperSessionRequestTimeoutMs(resolved);
   const response = await sendSessionCommand(session, `snapshot ${requestId}`, timeoutMs, signal);
   return parseSessionSnapshotResponse(response, requestId);
-}
-
-function sendSessionCommand(
-  session: AndroidSnapshotHelperSession,
-  command: string,
-  timeoutMs: number,
-  signal?: AbortSignal,
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const socket = net.connect({ host: '127.0.0.1', port: session.port });
-    const chunks: Buffer[] = [];
-    let settled = false;
-    const finish = (result: { value: string } | { error: unknown }) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-      if ('error' in result) reject(result.error);
-      else resolve(result.value);
-    };
-    const onAbort = () => {
-      socket.destroy();
-      finish({
-        error:
-          signal?.reason ??
-          new AppError('COMMAND_FAILED', 'Android snapshot helper session request canceled'),
-      });
-    };
-    const timer = setTimeout(() => {
-      socket.destroy();
-      finish({
-        error: new AppError('COMMAND_FAILED', 'Android snapshot helper session request timed out', {
-          command,
-          timeoutMs,
-          port: session.port,
-        }),
-      });
-    }, timeoutMs);
-    if (signal?.aborted) {
-      onAbort();
-      return;
-    }
-    signal?.addEventListener('abort', onAbort, { once: true });
-    socket.on('connect', () => {
-      socket.write(`${command}\n`);
-    });
-    socket.on('data', (chunk) => {
-      chunks.push(Buffer.from(chunk));
-    });
-    socket.on('error', (error) => {
-      finish({ error });
-    });
-    socket.on('close', () => {
-      finish({ value: Buffer.concat(chunks).toString('utf8') });
-    });
-  });
 }
 
 function parseSessionSnapshotResponse(

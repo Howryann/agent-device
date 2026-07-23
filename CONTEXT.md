@@ -45,6 +45,9 @@
   such as `proxy`, cloud bridge, or `limrun`.
 - Runner/process lease: backend helper mutual-exclusion guard for platform
   runners or tools; it is not the remote client ownership boundary.
+- Remote-ADB server topology: Android deployment where agent-device and the ADB server run on
+  different hosts. Device-scoped ADB commands still reach the device, while an `adb forward`
+  listener is local to the ADB server host rather than the agent-device host.
 - Host process primitive: low-level host PID helpers in `src/utils/host-process.ts` for liveness,
   start-time/command reads, process listing, process-tree expansion, PID de-duplication, and
   best-effort signaling. It must not own domain cleanup policy such as browser ownership markers,

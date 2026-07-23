@@ -157,6 +157,31 @@ test('starts and reuses a persistent Android snapshot helper session', async () 
   );
 });
 
+test('reuses a helper session when adb forward is owned by a remote adb server', async () => {
+  const calls: string[][] = [];
+  const spawnArgs: string[][] = [];
+  const provider = createSessionProvider({ calls, spawnArgs, responseTransport: 'adb-relay' });
+
+  const first = await captureAndroidSnapshotWithHelperSession({
+    adb: provider.exec,
+    adbProvider: provider,
+    deviceKey: 'android:remote-device',
+  });
+  const second = await captureAndroidSnapshotWithHelperSession({
+    adb: provider.exec,
+    adbProvider: provider,
+    deviceKey: 'android:remote-device',
+  });
+
+  assert.match(first?.xml ?? '', /snapshot 1/);
+  assert.equal(first?.metadata.transport, 'persistent-session');
+  assert.equal(first?.metadata.sessionReused, false);
+  assert.match(second?.xml ?? '', /snapshot 2/);
+  assert.equal(second?.metadata.sessionReused, true);
+  assert.equal(spawnArgs.length, 1);
+  assert.equal(calls.filter((args) => args[0] === 'shell' && args[1] === 'nc').length, 2);
+});
+
 test('allows a persistent session snapshot to use the helper command budget', async () => {
   const calls: string[][] = [];
   const provider = createSessionProvider({ calls, responseDelayMs: 25 });
@@ -259,71 +284,81 @@ function createSessionProvider(options: {
   spawnArgs?: string[][];
   responseMode?: 'ok' | 'malformed';
   responseDelayMs?: number;
+  responseTransport?: 'forward-socket' | 'adb-relay';
 }): AndroidAdbProvider {
+  let snapshotCount = 0;
+  let process: FakeAndroidProcess | undefined;
+  const responseForCommand = (command: string): string => {
+    const [, requestId = ''] = command.split(/\s+/, 2);
+    if (command.startsWith('quit')) return sessionResponse({ requestId, body: '' });
+    if (options.responseMode === 'malformed') return 'not a session response';
+    snapshotCount += 1;
+    const body = `<hierarchy><node text="snapshot ${snapshotCount}" /></hierarchy>`;
+    return sessionResponse({
+      requestId,
+      body,
+      metadata: {
+        waitForIdleTimeoutMs: '25',
+        waitForIdleQuietMs: '25',
+        timeoutMs: '5000',
+        maxDepth: '128',
+        maxNodes: '5000',
+        rootPresent: 'true',
+        captureMode: 'interactive-windows',
+        windowCount: '1',
+        nodeCount: '1',
+        truncated: 'false',
+        elapsedMs: '7',
+      },
+    });
+  };
   return {
-    exec: async (args) => {
+    exec: async (args, execOptions) => {
       options.calls.push(args);
+      if (options.responseTransport === 'adb-relay' && args[0] === 'shell' && args[1] === 'nc') {
+        return {
+          exitCode: 0,
+          stdout: responseForCommand(String(execOptions?.stdin ?? '').trim()),
+          stderr: '',
+        };
+      }
       return { exitCode: 0, stdout: '', stderr: '' };
     },
     spawn: (args) => {
       options.spawnArgs?.push(args);
       const port = readSessionPort(args);
-      const process = new FakeAndroidProcess();
-      let snapshotCount = 0;
+      process = new FakeAndroidProcess();
+      if (options.responseTransport === 'adb-relay') {
+        queueMicrotask(() => writeSessionReady(process!));
+        process.onKill = () => setTimeout(() => process?.emitExit(0, null), 0);
+        return process;
+      }
       const server = net.createServer((socket) => {
         socket.once('data', (chunk) => {
           const command = chunk.toString('utf8').trim();
-          const [, requestId = ''] = command.split(/\s+/, 2);
-          if (command.startsWith('quit')) {
-            socket.end(sessionResponse({ requestId, body: '' }));
-            server.close(() => process.emitExit(0, null));
-            return;
-          }
-          if (options.responseMode === 'malformed') {
-            socket.end('not a session response');
-            return;
-          }
-          snapshotCount += 1;
-          const body = `<hierarchy><node text="snapshot ${snapshotCount}" /></hierarchy>`;
-          setTimeout(() => {
-            socket.end(
-              sessionResponse({
-                requestId,
-                body,
-                metadata: {
-                  waitForIdleTimeoutMs: '25',
-                  waitForIdleQuietMs: '25',
-                  timeoutMs: '5000',
-                  maxDepth: '128',
-                  maxNodes: '5000',
-                  rootPresent: 'true',
-                  captureMode: 'interactive-windows',
-                  windowCount: '1',
-                  nodeCount: '1',
-                  truncated: 'false',
-                  elapsedMs: '7',
-                },
-              }),
-            );
-          }, options.responseDelayMs ?? 0);
+          const response = responseForCommand(command);
+          setTimeout(() => socket.end(response), options.responseDelayMs ?? 0);
+          if (command.startsWith('quit')) server.close();
         });
       });
-      server.listen(port, '127.0.0.1', () => {
-        process.stdout.write(
-          [
-            'INSTRUMENTATION_STATUS: agentDeviceProtocol=android-snapshot-helper-v1',
-            'INSTRUMENTATION_STATUS: sessionReady=true',
-            'INSTRUMENTATION_STATUS_CODE: 2',
-            '',
-          ].join('\n'),
-        );
-      });
+      server.listen(port, '127.0.0.1', () => writeSessionReady(process!));
       process.onKill = () => {
-        server.close(() => process.emitExit(0, null));
+        server.close(() => process?.emitExit(0, null));
       };
       return process;
     },
   };
+}
+
+function writeSessionReady(process: FakeAndroidProcess): void {
+  process.stdout.write(
+    [
+      'INSTRUMENTATION_STATUS: agentDeviceProtocol=android-snapshot-helper-v1',
+      'INSTRUMENTATION_STATUS: sessionReady=true',
+      'INSTRUMENTATION_STATUS_CODE: 2',
+      '',
+    ].join('\n'),
+  );
 }
 
 function sessionResponse(params: {
