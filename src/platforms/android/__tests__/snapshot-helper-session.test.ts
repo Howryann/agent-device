@@ -80,6 +80,49 @@ test('disables repeated persistent session attempts after startup failure', asyn
   assert.equal(calls.filter((args) => args[0] === 'forward').length, 2);
 });
 
+test('caller cancellation during startup does not disable the next session attempt', async () => {
+  const calls: string[][] = [];
+  const spawnArgs: string[][] = [];
+  const request = new AbortController();
+  let markStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  const canceledProvider: AndroidAdbProvider = {
+    exec: async (args) => {
+      calls.push(args);
+      return { exitCode: 0, stdout: '', stderr: '' };
+    },
+    spawn: (args) => {
+      spawnArgs.push(args);
+      const process = new FakeAndroidProcess();
+      process.onKill = () => queueMicrotask(() => process.emitExit(null, 'SIGTERM'));
+      markStarted();
+      return process;
+    },
+  };
+
+  const canceled = captureAndroidSnapshotWithHelperSession({
+    adb: canceledProvider.exec,
+    adbProvider: canceledProvider,
+    deviceKey: 'android:emulator-5554',
+    signal: request.signal,
+  });
+  await started;
+  request.abort(new Error('request canceled'));
+  await assert.rejects(canceled, { message: 'request canceled' });
+
+  const retryProvider = createSessionProvider({ calls, spawnArgs });
+  const retry = await captureAndroidSnapshotWithHelperSession({
+    adb: retryProvider.exec,
+    adbProvider: retryProvider,
+    deviceKey: 'android:emulator-5554',
+  });
+
+  assert.match(retry?.xml ?? '', /snapshot 1/);
+  assert.equal(spawnArgs.length, 2);
+});
+
 test('starts and reuses a persistent Android snapshot helper session', async () => {
   const calls: string[][] = [];
   const spawnArgs: string[][] = [];

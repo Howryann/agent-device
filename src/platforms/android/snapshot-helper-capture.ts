@@ -50,10 +50,11 @@ export async function captureAndroidSnapshotWithHelper(
   const result = await options.adb(buildAndroidSnapshotHelperArgs(resolved), {
     allowFailure: true,
     timeoutMs: resolved.commandTimeoutMs,
+    signal: options.signal,
   });
   const { output, cleanupDone } = await readAndroidSnapshotHelperOutput(options, resolved, result);
   if (resolved.outputPath && !cleanupDone) {
-    await removeHelperOutputFile(options.adb, resolved.outputPath);
+    await removeHelperOutputFile(options.adb, resolved.outputPath, options.signal);
   }
   if (result.exitCode !== 0) {
     throw new AppError(
@@ -180,6 +181,7 @@ async function readFallbackHelperOutputFile(
     resolved.outputPath,
     readHelperMetadataFromInstrumentationOutput(`${result.stdout}\n${result.stderr}`) ??
       fallbackAndroidSnapshotHelperMetadata(resolved),
+    options.signal,
   );
 }
 
@@ -201,12 +203,14 @@ async function readHelperOutputFile(
   adb: AndroidSnapshotHelperCaptureOptions['adb'],
   outputPath: string,
   metadata: AndroidSnapshotHelperMetadata,
+  signal: AbortSignal | undefined,
 ): Promise<AndroidSnapshotHelperOutput | undefined> {
   let result: Awaited<ReturnType<AndroidSnapshotHelperCaptureOptions['adb']>>;
   try {
     result = await adb(buildReadAndRemoveHelperOutputArgs(outputPath), {
       allowFailure: true,
       timeoutMs: 5_000,
+      signal,
     });
   } catch {
     return undefined;
@@ -245,11 +249,13 @@ function readHelperMetadataFromInstrumentationOutput(
 async function removeHelperOutputFile(
   adb: AndroidSnapshotHelperCaptureOptions['adb'],
   outputPath: string,
+  signal: AbortSignal | undefined,
 ): Promise<void> {
   try {
     await adb(['shell', 'rm', '-f', outputPath], {
       allowFailure: true,
       timeoutMs: 5_000,
+      signal,
     });
   } catch {
     // Cleanup is best-effort; snapshot capture should not fail because a stale temp file survived.

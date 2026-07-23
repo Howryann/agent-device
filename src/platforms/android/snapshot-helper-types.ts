@@ -74,6 +74,7 @@ export type AndroidSnapshotHelperCaptureOptions = {
   maxNodes?: number;
   outputPath?: string;
   emitChunks?: boolean;
+  signal?: AbortSignal;
 };
 
 export type AndroidSnapshotHelperMetadata = {

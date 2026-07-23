@@ -18,7 +18,6 @@ import {
 import { deriveMobileSnapshotHiddenContentHints } from '../../snapshot/mobile-snapshot-semantics.ts';
 import {
   buildUiHierarchySnapshot,
-  parseUiHierarchy,
   parseUiHierarchyTree,
   type AndroidBuiltSnapshot,
   type AndroidSnapshotAnalysis,
@@ -60,14 +59,33 @@ export type AndroidSnapshotOptions = SnapshotOptions & {
   helperAdb?: AndroidAdbExecutor | AndroidAdbProvider;
   helperWaitForIdleTimeoutMs?: number;
   includeHiddenContentHints?: boolean;
+  signal?: AbortSignal;
+};
+
+export type AndroidSnapshotSource = {
+  xml: string;
+  tree: AndroidUiHierarchy;
+  metadata: AndroidSnapshotBackendMetadata;
 };
 
 export async function captureAndroidUiHierarchyXml(
   device: DeviceInfo,
   options: AndroidSnapshotOptions = {},
 ): Promise<string> {
-  const adb = resolveAndroidAdbProvider(device, options.helperAdb).exec;
-  return (await captureAndroidUiHierarchy(device, options, adb)).xml;
+  const adbProvider = resolveAndroidAdbProvider(device, options.helperAdb);
+  return (await captureAndroidUiHierarchy(device, options, adbProvider.exec, adbProvider)).xml;
+}
+
+export async function captureAndroidSnapshotSource(
+  device: DeviceInfo,
+  options: AndroidSnapshotOptions = {},
+): Promise<AndroidSnapshotSource> {
+  const adbProvider = resolveAndroidAdbProvider(device, options.helperAdb);
+  const capture = await captureAndroidUiHierarchy(device, options, adbProvider.exec, adbProvider);
+  return {
+    ...capture,
+    tree: parseUiHierarchyTree(capture.xml),
+  };
 }
 
 export async function snapshotAndroid(
@@ -79,30 +97,36 @@ export async function snapshotAndroid(
   analysis: AndroidSnapshotAnalysis;
   androidSnapshot: AndroidSnapshotBackendMetadata;
 }> {
-  const adb = resolveAndroidAdbProvider(device, options.helperAdb).exec;
-  const capture = await captureAndroidUiHierarchy(device, options, adb);
-  const xml = capture.xml;
-  if (!options.interactiveOnly) {
-    const parsed = parseUiHierarchy(xml, undefined, options);
-    const truncated = mergeAndroidSnapshotTruncation(parsed.truncated, capture.metadata);
-    return {
-      ...parsed,
-      ...androidSnapshotTruncationFields(truncated),
-      androidSnapshot: capture.metadata,
-    };
-  }
+  return buildAndroidSnapshotFromSource(
+    await captureAndroidSnapshotSource(device, options),
+    options,
+  );
+}
 
-  const tree = parseUiHierarchyTree(xml);
-  const interactiveSnapshot = buildUiHierarchySnapshot(tree, undefined, options);
-  const truncated = mergeAndroidSnapshotTruncation(interactiveSnapshot.truncated, capture.metadata);
-  if (options.includeHiddenContentHints !== false) {
-    applyHiddenContentHintsToInteractiveSnapshot({ options, tree, xml, interactiveSnapshot });
+export function buildAndroidSnapshotFromSource(
+  source: AndroidSnapshotSource,
+  options: AndroidSnapshotOptions = {},
+): {
+  nodes: RawSnapshotNode[];
+  truncated?: boolean;
+  analysis: AndroidSnapshotAnalysis;
+  androidSnapshot: AndroidSnapshotBackendMetadata;
+} {
+  const built = buildUiHierarchySnapshot(source.tree, undefined, options);
+  const truncated = mergeAndroidSnapshotTruncation(built.truncated, source.metadata);
+  if (options.interactiveOnly && options.includeHiddenContentHints !== false) {
+    applyHiddenContentHintsToInteractiveSnapshot({
+      options,
+      tree: source.tree,
+      xml: source.xml,
+      interactiveSnapshot: built,
+    });
   }
-  const { sourceNodes: _sourceNodes, ...snapshot } = interactiveSnapshot;
+  const { sourceNodes: _sourceNodes, ...snapshot } = built;
   return {
     ...snapshot,
     ...androidSnapshotTruncationFields(truncated),
-    androidSnapshot: capture.metadata,
+    androidSnapshot: source.metadata,
   };
 }
 
@@ -148,8 +172,8 @@ async function captureAndroidUiHierarchy(
   device: DeviceInfo,
   options: AndroidSnapshotOptions,
   adb: AndroidAdbExecutor,
+  adbProvider: AndroidAdbProvider,
 ): Promise<{ xml: string; metadata: AndroidSnapshotBackendMetadata }> {
-  const adbProvider = resolveAndroidAdbProvider(device, options.helperAdb);
   const helper = await withDiagnosticTimer(
     'android_snapshot_helper_artifact_resolution',
     async () =>
@@ -158,7 +182,13 @@ async function captureAndroidUiHierarchy(
       ),
   );
   if (helper.artifact) {
-    return await captureAndroidUiHierarchyWithHelper(device, options, adb, helper.artifact);
+    return await captureAndroidUiHierarchyWithHelper(
+      device,
+      options,
+      adb,
+      adbProvider,
+      helper.artifact,
+    );
   }
 
   emitDiagnostic({
@@ -173,10 +203,10 @@ async function captureAndroidUiHierarchyWithHelper(
   device: DeviceInfo,
   options: AndroidSnapshotOptions,
   adb: AndroidAdbExecutor,
+  adbProvider: AndroidAdbProvider,
   artifact: AndroidSnapshotHelperArtifact,
 ): Promise<{ xml: string; metadata: AndroidSnapshotBackendMetadata }> {
   const helperDeviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
-  const adbProvider = resolveAndroidAdbProvider(device, options.helperAdb);
   const commandScopedHelperSession = options.helperSessionScope !== 'daemon-session';
   try {
     let helperCapture: { xml: string; metadata: AndroidSnapshotBackendMetadata };
@@ -200,6 +230,7 @@ async function captureAndroidUiHierarchyWithHelper(
       });
       helperCapture = formatAndroidHelperCaptureResult(capture, artifact, install.reason);
     } catch (error) {
+      throwIfAndroidSnapshotAborted(options.signal, error);
       return await rejectAndroidHelperCaptureFailure({
         error,
         helperDeviceKey,
@@ -208,6 +239,7 @@ async function captureAndroidUiHierarchyWithHelper(
       });
     }
 
+    throwIfAndroidSnapshotAborted(options.signal);
     const content = classifyAndroidHelperContent(helperCapture.xml, helperCapture.metadata, {
       foregroundAppPackage: options.appBundleId,
     });
@@ -252,6 +284,7 @@ async function installAndroidSnapshotHelper(
         deviceKey,
         installPolicy: options.helperInstallPolicy,
         timeoutMs: HELPER_INSTALL_TIMEOUT_MS,
+        signal: options.signal,
       }),
     {
       packageName: artifact.manifest.packageName,
@@ -295,6 +328,7 @@ async function captureAndroidUiHierarchyFromHelper(params: {
       options.helperWaitForIdleTimeoutMs ?? ANDROID_SNAPSHOT_HELPER_WAIT_FOR_IDLE_TIMEOUT_MS,
     timeoutMs: HELPER_CAPTURE_TIMEOUT_MS,
     commandTimeoutMs: HELPER_COMMAND_TIMEOUT_MS,
+    signal: options.signal,
   };
   try {
     const sessionCapture = await withDiagnosticTimer(
@@ -308,6 +342,7 @@ async function captureAndroidUiHierarchyFromHelper(params: {
     );
     if (sessionCapture) return sessionCapture;
   } catch (error) {
+    throwIfAndroidSnapshotAborted(options.signal, error);
     emitDiagnostic({
       level: 'warn',
       phase: 'android_snapshot_helper_session_fallback',
@@ -325,6 +360,11 @@ async function captureAndroidUiHierarchyFromHelper(params: {
       commandTimeoutMs: HELPER_COMMAND_TIMEOUT_MS,
     },
   );
+}
+
+function throwIfAndroidSnapshotAborted(signal: AbortSignal | undefined, fallback?: unknown): void {
+  if (!signal?.aborted) return;
+  throw signal.reason ?? fallback ?? new AppError('COMMAND_FAILED', 'Android snapshot canceled');
 }
 
 function formatAndroidHelperCaptureResult(

@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   dismissAndroidKeyboard,
+  getAndroidKeyboardObservationWithAdb,
   getAndroidKeyboardState,
   getAndroidKeyboardStatusWithAdb,
 } from '../device-input-state.ts';
@@ -36,6 +37,21 @@ test('getAndroidKeyboardStatusWithAdb exposes active input method package', asyn
       inputOwner: 'unknown',
     });
   });
+});
+
+test('observation preserves unknown visibility while the compatibility command reports false', async () => {
+  const adb: AndroidAdbExecutor = async () => ({
+    stdout: 'inputType=0x1 packageName=com.example mCurMethodId=com.example.ime/.Ime',
+    stderr: '',
+    exitCode: 0,
+  });
+
+  const observation = await getAndroidKeyboardObservationWithAdb(adb);
+  const compatibility = await getAndroidKeyboardStatusWithAdb(adb);
+
+  assert.equal('visible' in observation, false);
+  assert.equal(observation.inputType, '0x1');
+  assert.equal(compatibility.visible, false);
 });
 
 test('getAndroidKeyboardStatusWithAdb classifies tolerated adb failures with actionable hints', async () => {

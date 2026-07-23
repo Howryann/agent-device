@@ -52,7 +52,7 @@ const ANDROID_PASSWORD_TEXT_VARIATIONS = new Set([
   ANDROID_TEXT_VARIATION_VISIBLE_PASSWORD,
 ]);
 
-type AndroidKeyboardType =
+export type AndroidKeyboardType =
   | 'text'
   | 'number'
   | 'email'
@@ -71,6 +71,10 @@ export type AndroidKeyboardState = {
   inputOwner: AndroidInputOwner;
 };
 
+export type AndroidKeyboardObservationState = Omit<AndroidKeyboardState, 'visible'> & {
+  visible?: boolean;
+};
+
 export type AndroidKeyboardDismissResult = AndroidKeyboardState & {
   attempts: number;
   wasVisible: boolean;
@@ -84,13 +88,22 @@ export async function getAndroidKeyboardState(device: DeviceInfo): Promise<Andro
 export async function getAndroidKeyboardStatusWithAdb(
   adb: AndroidAdbExecutor,
 ): Promise<AndroidKeyboardState> {
+  const state = await getAndroidKeyboardObservationWithAdb(adb);
+  return { ...state, visible: state.visible ?? false };
+}
+
+export async function getAndroidKeyboardObservationWithAdb(
+  adb: AndroidAdbExecutor,
+  options: { signal?: AbortSignal } = {},
+): Promise<AndroidKeyboardObservationState> {
   const result = await adb(['shell', 'dumpsys', 'input_method'], {
     allowFailure: true,
+    signal: options.signal,
   });
   if (result.exitCode !== 0) {
     throw androidAdbResultError('Failed to query Android keyboard state', result);
   }
-  return parseAndroidKeyboardState(result.stdout);
+  return parseAndroidKeyboardObservation(result.stdout);
 }
 
 export async function dismissAndroidKeyboard(
@@ -143,7 +156,7 @@ export async function dismissAndroidKeyboardWithAdb(
   };
 }
 
-function parseAndroidKeyboardState(stdout: string): AndroidKeyboardState {
+function parseAndroidKeyboardObservation(stdout: string): AndroidKeyboardObservationState {
   const visible = parseAndroidKeyboardVisibility(stdout) ?? parseLegacyImeWindowVisibility(stdout);
   const inputType = parseLastAndroidInputType(stdout);
   const focusedPackage = parseLastDumpsysValue(stdout, /\bpackageName=([A-Za-z0-9_.]+)\b/g);
@@ -164,7 +177,7 @@ function parseAndroidKeyboardState(stdout: string): AndroidKeyboardState {
   );
 
   return {
-    visible: visible ?? false,
+    ...(visible === null ? {} : { visible }),
     inputType,
     type: inputType ? classifyAndroidKeyboardType(inputType) : undefined,
     inputMethodPackage,

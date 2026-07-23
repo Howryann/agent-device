@@ -36,17 +36,26 @@ export async function listAndroidAppsWithAdb(
 
 export async function getAndroidAppStateWithAdb(
   adb: AndroidAdbExecutor,
+  options: { signal?: AbortSignal } = {},
 ): Promise<AndroidForegroundApp> {
-  const windowFocus = await readAndroidFocusWithAdb(adb, [
-    ['shell', 'dumpsys', 'window', 'windows'],
-    ['shell', 'dumpsys', 'window'],
-  ]);
+  const windowFocus = await readAndroidFocusWithAdb(
+    adb,
+    [
+      ['shell', 'dumpsys', 'window', 'windows'],
+      ['shell', 'dumpsys', 'window'],
+    ],
+    options.signal,
+  );
   if (windowFocus) return windowFocus;
 
-  const activityFocus = await readAndroidFocusWithAdb(adb, [
-    ['shell', 'dumpsys', 'activity', 'activities'],
-    ['shell', 'dumpsys', 'activity'],
-  ]);
+  const activityFocus = await readAndroidFocusWithAdb(
+    adb,
+    [
+      ['shell', 'dumpsys', 'activity', 'activities'],
+      ['shell', 'dumpsys', 'activity'],
+    ],
+    options.signal,
+  );
   if (activityFocus) return activityFocus;
   return {};
 }
@@ -108,9 +117,10 @@ async function listAndroidUserInstalledPackagesWithAdb(adb: AndroidAdbExecutor):
 async function readAndroidFocusWithAdb(
   adb: AndroidAdbExecutor,
   commands: string[][],
+  signal: AbortSignal | undefined,
 ): Promise<AndroidForegroundApp | null> {
   for (const args of commands) {
-    const result = await adb(args, { allowFailure: true });
+    const result = await adb(args, { allowFailure: true, signal });
     const parsed = parseAndroidForegroundApp(result.stdout ?? '');
     if (parsed) return parsed;
   }

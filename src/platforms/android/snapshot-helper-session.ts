@@ -56,38 +56,16 @@ export async function captureAndroidSnapshotWithHelperSession(
   const resolved = resolveAndroidSnapshotHelperCaptureOptions(options);
   const deviceKey = options.deviceKey ?? 'android:default';
   const identity = createSessionIdentity(deviceKey, resolved, options);
-  if (disabledSessionIdentities.get(deviceKey) === identity) {
-    return undefined;
-  }
-  let session = sessions.get(deviceKey);
-  if (session && session.identity !== identity) {
-    await stopAndroidSnapshotHelperSession(deviceKey);
-    session = undefined;
-  }
-  if (!session) {
-    try {
-      session = await startAndroidSnapshotHelperSession({
-        deviceKey,
-        identity,
-        options,
-        resolved,
-      });
-    } catch (error) {
-      disabledSessionIdentities.set(deviceKey, identity);
-      emitDiagnostic({
-        level: 'warn',
-        phase: 'android_snapshot_helper_session_disabled',
-        data: {
-          deviceKey,
-          reason: error instanceof Error ? error.message : String(error),
-        },
-      });
-      return undefined;
-    }
-  }
+  const session = await resolveAndroidSnapshotHelperSession({
+    deviceKey,
+    identity,
+    options,
+    resolved,
+  });
+  if (!session) return undefined;
   try {
     const reused = session.capturedCount > 0;
-    const output = await requestSessionSnapshot(session, resolved);
+    const output = await requestSessionSnapshot(session, resolved, options.signal);
     session.capturedCount += 1;
     return {
       xml: output.xml,
@@ -101,6 +79,37 @@ export async function captureAndroidSnapshotWithHelperSession(
     await stopAndroidSnapshotHelperSession(deviceKey);
     throw error;
   }
+}
+
+async function resolveAndroidSnapshotHelperSession(params: {
+  deviceKey: string;
+  identity: string;
+  options: AndroidSnapshotHelperCaptureOptions;
+  resolved: AndroidSnapshotHelperResolvedCaptureOptions;
+}): Promise<AndroidSnapshotHelperSession | undefined> {
+  if (disabledSessionIdentities.get(params.deviceKey) === params.identity) return undefined;
+  const existing = sessions.get(params.deviceKey);
+  if (existing?.identity === params.identity) return existing;
+  if (existing) await stopAndroidSnapshotHelperSession(params.deviceKey);
+  try {
+    return await startAndroidSnapshotHelperSession(params);
+  } catch (error) {
+    if (params.options.signal?.aborted) throw params.options.signal.reason ?? error;
+    disabledSessionIdentities.set(params.deviceKey, params.identity);
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'android_snapshot_helper_session_disabled',
+      data: {
+        deviceKey: params.deviceKey,
+        reason: errorMessage(error),
+      },
+    });
+    return undefined;
+  }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 // Touch commands piggyback on a live snapshot session so gestures do not restart instrumentation
@@ -275,6 +284,7 @@ async function startAndroidSnapshotHelperSession(params: {
   await params.options.adb(['forward', `tcp:${port}`, `tcp:${port}`], {
     allowFailure: false,
     timeoutMs: FORWARD_TIMEOUT_MS,
+    signal: params.options.signal,
   });
   const args = buildAndroidSnapshotHelperArgs({
     ...params.resolved,
@@ -307,7 +317,7 @@ async function startAndroidSnapshotHelperSession(params: {
     capturedCount: 0,
   };
   try {
-    await waitForSessionReady(process, SESSION_READY_TIMEOUT_MS);
+    await waitForSessionReady(process, SESSION_READY_TIMEOUT_MS, params.options.signal);
     sessions.set(params.deviceKey, session);
     emitDiagnostic({
       phase: 'android_snapshot_helper_session_ready',
@@ -345,55 +355,73 @@ function waitForProcessExit(process: AndroidAdbProcess, timeoutMs: number): Prom
   });
 }
 
-function waitForSessionReady(process: AndroidAdbProcess, timeoutMs: number): Promise<void> {
+function waitForSessionReady(
+  process: AndroidAdbProcess,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<void> {
   return new Promise((resolve, reject) => {
     let output = '';
-    const timer = setTimeout(() => {
-      reject(
-        new AppError('COMMAND_FAILED', 'Android snapshot helper session did not become ready', {
-          output,
-          timeoutMs,
-        }),
-      );
-    }, timeoutMs);
+    let settled = false;
+    const finish = (error?: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      if (error === undefined) resolve();
+      else reject(error);
+    };
+    const onAbort = () =>
+      finish(signal?.reason ?? new AppError('COMMAND_FAILED', 'Android snapshot helper canceled'));
+    const timer = setTimeout(
+      () =>
+        finish(
+          new AppError('COMMAND_FAILED', 'Android snapshot helper session did not become ready', {
+            output,
+            timeoutMs,
+          }),
+        ),
+      timeoutMs,
+    );
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
     const onData = (chunk: Buffer | string) => {
       output += chunk.toString();
       if (
         output.includes(`agentDeviceProtocol=${ANDROID_SNAPSHOT_HELPER_PROTOCOL}`) &&
         output.includes('sessionReady=true')
       ) {
-        clearTimeout(timer);
-        resolve();
+        finish();
       }
     };
     process.stdout?.on('data', onData);
     process.stderr?.on('data', onData);
-    process.once('exit', (code, signal) => {
-      clearTimeout(timer);
-      reject(
+    process.once('exit', (code, exitSignal) =>
+      finish(
         new AppError('COMMAND_FAILED', 'Android snapshot helper session exited before ready', {
           output,
           exitCode: code,
-          signal,
+          signal: exitSignal,
         }),
-      );
-    });
-    process.on('error', (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
+      ),
+    );
+    process.on('error', (error) => finish(error));
   });
 }
 
 async function requestSessionSnapshot(
   session: AndroidSnapshotHelperSession,
   resolved: AndroidSnapshotHelperResolvedCaptureOptions,
+  signal?: AbortSignal,
 ): Promise<AndroidSnapshotHelperOutput> {
   const requestId = `snapshot-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   // Keep the session request generous enough for slow UIAutomator captures, but never
   // beyond the command budget the caller already assigned to this snapshot.
   const timeoutMs = resolveAndroidSnapshotHelperSessionRequestTimeoutMs(resolved);
-  const response = await sendSessionCommand(session, `snapshot ${requestId}`, timeoutMs);
+  const response = await sendSessionCommand(session, `snapshot ${requestId}`, timeoutMs, signal);
   return parseSessionSnapshotResponse(response, requestId);
 }
 
@@ -401,20 +429,43 @@ function sendSessionCommand(
   session: AndroidSnapshotHelperSession,
   command: string,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const socket = net.connect({ host: '127.0.0.1', port: session.port });
     const chunks: Buffer[] = [];
+    let settled = false;
+    const finish = (result: { value: string } | { error: unknown }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      if ('error' in result) reject(result.error);
+      else resolve(result.value);
+    };
+    const onAbort = () => {
+      socket.destroy();
+      finish({
+        error:
+          signal?.reason ??
+          new AppError('COMMAND_FAILED', 'Android snapshot helper session request canceled'),
+      });
+    };
     const timer = setTimeout(() => {
       socket.destroy();
-      reject(
-        new AppError('COMMAND_FAILED', 'Android snapshot helper session request timed out', {
+      finish({
+        error: new AppError('COMMAND_FAILED', 'Android snapshot helper session request timed out', {
           command,
           timeoutMs,
           port: session.port,
         }),
-      );
+      });
     }, timeoutMs);
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
     socket.on('connect', () => {
       socket.write(`${command}\n`);
     });
@@ -422,12 +473,10 @@ function sendSessionCommand(
       chunks.push(Buffer.from(chunk));
     });
     socket.on('error', (error) => {
-      clearTimeout(timer);
-      reject(error);
+      finish({ error });
     });
     socket.on('close', () => {
-      clearTimeout(timer);
-      resolve(Buffer.concat(chunks).toString('utf8'));
+      finish({ value: Buffer.concat(chunks).toString('utf8') });
     });
   });
 }
