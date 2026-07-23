@@ -29,6 +29,15 @@ Single-context repo. Read `CONTEXT.md` for domain language and testing/architect
 - Define verifiable success criteria before editing.
 - Decide docs/skills impact up front.
 
+## Execution Focus
+The five recurring causes of avoidable task latency are:
+
+1. **Premature merge-readiness.** Starting compatibility, hardening, and exhaustive closure before proving the smallest user-visible production path delays the highest-value evidence. Implement the narrow vertical slice first, prove it with focused checks, and only then prepare it for merge.
+2. **Promoting every edge case to a blocker.** Separate explicit acceptance criteria from adjacent robustness work and discovered optimizations. When a concern is outside the motivating behavior or expands the initial command family/module group, record it and stop to confirm scope before implementing it.
+3. **Duplicating low-value tests.** Do not repeat the same result-shape assertion across unit, provider, and coverage layers or test declarations already enforced by types/parity gates. A new test must name a plausible production regression, and reverting the relevant implementation must make it fail; aggregate existing-suite counts are gate evidence, not delivered value.
+4. **Running broad gates before the tree is stable.** Repeated affected, coverage, and integration runs after late edits waste the validation budget. Iterate with the smallest focused test plus required static check, perform the tightening pass, then run the Testing Matrix bundle once on the stable final tree.
+5. **Failing to timebox blockers and auxiliary work.** When device, environment, authentication, or permissions block the highest-value evidence, report it early instead of substituting more static hardening. Bound setup attempts and reviewer/subagent work; cancel no-output attempts promptly and do not let them delay the core result.
+
 ## Principles (expensive lessons — each cost an incident)
 - Guarantees erode at path boundaries. Any new dispatch path or fast path classifies its cells in `src/contracts/interaction-guarantees.ts` first; the typechecker forces completeness, you supply honesty. ADR 0011.
 - A registry claim is not a semantic check: never mark a cell `runner` without reading whether the Swift code implements the guarantee's *definition*, not just a similar-sounding behavior.
